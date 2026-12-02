@@ -33,7 +33,7 @@ jobs:
 
       - name: Static analysis
         working-directory: stewart
-        run: pam vendor/bin/phpstan analyse --no-progress --error-format=github
+        run: pam vendor/bin/phpstan analyse --no-progress --memory-limit=1G --error-format=github
 
       - name: Automations load
         working-directory: stewart

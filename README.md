@@ -168,7 +168,7 @@ binary, with no PHP build or extensions to set up.
 ```bash
 cd stewart
 pam vendor/bin/phpunit
-pam vendor/bin/phpstan analyse
+pam vendor/bin/phpstan analyse --memory-limit=1G
 ```
 
 The automations are tested with Stewart's harness, which provides a fake Home Assistant, a virtual clock and recorded
