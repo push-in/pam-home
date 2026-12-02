@@ -1,0 +1,8 @@
+parameters:
+    level: 8
+    paths:
+        - apps
+        - services.php
+        - bin
+        - tests
+    tmpDir: var/phpstan

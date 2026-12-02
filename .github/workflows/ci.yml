@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PAM_VERSION: v2.2.27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PAM
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/install.sh \
+            "https://github.com/push-in/pam/releases/download/${PAM_VERSION}/install.sh"
+          sh /tmp/install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        working-directory: stewart
+        run: pam composer install --no-interaction --prefer-dist
+
+      - name: Tests
+        working-directory: stewart
+        run: pam vendor/bin/phpunit
+
+      - name: Static analysis
+        working-directory: stewart
+        run: pam vendor/bin/phpstan analyse --no-progress --error-format=github
+
+      - name: Automations load
+        working-directory: stewart
+        env:
+          STEWART_HOME_ASSISTANT__URL: ws://127.0.0.1:8123/api/websocket
+          STEWART_HOME_ASSISTANT__TOKEN: ci-placeholder
+          STEWART_CONTROL__TOKEN: ci-placeholder
+        run: pam vendor/bin/stewart check
+
+      - name: Compose file and image
+        run: |
+          docker compose config -q
+          docker build -q stewart

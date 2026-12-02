@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PAM Home</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #262d36; --text: #e6edf3; --muted: #8b949e;
+    --on: #f5c451; --ok: #3fb950; --warn: #f0883e; --bad: #f85149; --blue: #58a6ff; --accent: #20c997;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.2px; }
+  .tag { font-size: 12px; color: var(--accent); border: 1px solid #20c99755; border-radius: 99px; padding: 2px 9px; }
+  .live { margin-left: auto; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .live.on .dot { background: var(--ok); box-shadow: 0 0 0 4px #3fb95033; }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 18px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 18px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+  .card { background: #0f141a; border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; transition: border-color .4s, background .4s; }
+  .card .name { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .state { font-size: 17px; font-weight: 600; margin-top: 3px; display: flex; align-items: center; gap: 7px; }
+  .card.active { border-color: #f5c45188; background: #f5c4510f; }
+  .card.alarm { border-color: #f8514988; background: #f851490f; }
+  .card.safe .state { color: var(--ok); }
+  .card.flash { border-color: var(--blue); background: #58a6ff1a; }
+  .big { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .metric { background: #0f141a; border: 1px solid var(--line); border-radius: 11px; padding: 12px; }
+  .metric .value { font-size: 26px; font-weight: 700; }
+  .metric .label { font-size: 12px; color: var(--muted); }
+  img.cam { width: 100%; border-radius: 10px; display: block; background: #000; aspect-ratio: 16/10; object-fit: cover; }
+  ol { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+  li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; display: flex; gap: 10px; }
+  li time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  li.alert { color: var(--warn); font-weight: 600; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  #banner { display: none; background: #f0883e22; border: 1px solid #f0883e88; color: #ffb77a; border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏠 PAM Home</h1><span class="tag">PHP on PAM · Stewart · Home Assistant</span>
+  <span class="live" id="live"><span class="dot"></span><span id="liveText">connecting…</span></span>
+</header>
+<div id="banner"></div>
+<main>
+  <div>
+    <section><h2>Now</h2><div class="big" id="metrics"></div></section>
+    <section><h2>Security</h2><div class="grid" id="security"></div></section>
+    <section><h2>Lights &amp; plugs</h2><div class="grid" id="lights"></div></section>
+    <section><h2>Windows, doors &amp; water</h2><div class="grid" id="openings"></div></section>
+    <section><h2>Climate</h2><div class="grid" id="climate"></div></section>
+  </div>
+  <div>
+    <section><h2>Camera</h2><img class="cam" id="cam" alt="Front door camera"></section>
+    <section><h2>Activity</h2><ol id="log"></ol></section>
+    <footer>Served by a Stewart app running in PAM. Updates are pushed as they happen.</footer>
+  </div>
+</main>
+<script>
+const entities = new Map();
+const icons = { light: '💡', switch: '🔌', fan: '🌀', lock: '🔒', cover: '🪟', valve: '🚰', climate: '🌡️', alarm_control_panel: '🚨', binary_sensor: '📍', sensor: '📈' };
+const groupOf = (e) => {
+  if (['lock', 'alarm_control_panel'].includes(e.domain) || e.id === 'binary_sensor.movement_backyard' || e.id.includes('vacation')) return 'security';
+  if (['light', 'switch', 'fan'].includes(e.domain)) return 'lights';
+  if (['cover', 'valve'].includes(e.domain) || e.deviceClass === 'moisture') return 'openings';
+  if (e.domain === 'sensor') return 'metrics';
+  return 'climate';
+};
+const label = (e) => {
+  if (e.domain === 'light' && e.state === 'on' && e.brightness !== null) return `on · ${e.brightness}%`;
+  if (e.domain === 'climate') return `${e.state}${e.temperature !== null ? ' · ' + e.temperature + '°' : ''}${e.target !== null ? ' → ' + e.target + '°' : ''}`;
+  if (e.domain === 'sensor') return `${e.state}${e.unit ? ' ' + e.unit : ''}`;
+  return e.state.replaceAll('_', ' ');
+};
+const css = (e) => {
+  if (['unlocked', 'open', 'opening', 'triggered'].includes(e.state) && ['lock', 'cover', 'valve', 'alarm_control_panel'].includes(e.domain)) return e.domain === 'valve' ? 'active' : 'alarm';
+  if (e.deviceClass === 'moisture' && e.state === 'on') return 'alarm';
+  if (['locked', 'armed_away', 'armed_home', 'armed_night'].includes(e.state)) return 'safe';
+  if (e.state === 'on' && e.domain !== 'binary_sensor') return 'active';
+  return '';
+};
+function render(e, flash) {
+  const group = groupOf(e);
+  const box = document.getElementById(group);
+  let el = document.getElementById('e-' + e.id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'e-' + e.id;
+    box.appendChild(el);
+  }
+  if (group === 'metrics') {
+    el.className = 'metric';
+    el.innerHTML = `<div class="value"></div><div class="label"></div>`;
+    el.querySelector('.value').textContent = label(e);
+    el.querySelector('.label').textContent = e.name;
+  } else {
+    el.className = 'card ' + css(e) + (flash ? ' flash' : '');
+    el.innerHTML = `<div class="name"></div><div class="state"><span></span><span></span></div>`;
+    el.querySelector('.name').textContent = e.name;
+    el.querySelector('.state span').textContent = e.domain === 'lock' && e.state !== 'locked' ? '🔓' : (icons[e.domain] || '•');
+    el.querySelector('.state span:last-child').textContent = label(e);
+    if (flash) setTimeout(() => el.classList.remove('flash'), 1200);
+  }
+}
+function log(text, cls) {
+  const li = document.createElement('li');
+  if (cls) li.className = cls;
+  const t = document.createElement('time');
+  t.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const s = document.createElement('span');
+  s.textContent = text;
+  li.append(t, s);
+  const ol = document.getElementById('log');
+  ol.prepend(li);
+  while (ol.children.length > 60) ol.lastChild.remove();
+}
+
+let source = null, camTimer = null;
+const live = (on, text) => { document.getElementById('live').classList.toggle('on', on); document.getElementById('liveText').textContent = text; };
+async function connect() {
+  const states = await (await fetch('/api/states')).json();
+  states.forEach((e) => { entities.set(e.id, e); render(e, false); });
+  source = new EventSource('/events');
+  source.onopen = () => live(true, 'live');
+  source.onerror = () => live(false, 'reconnecting…');
+  source.addEventListener('state', (m) => {
+    const e = JSON.parse(m.data);
+    const before = entities.get(e.id);
+    entities.set(e.id, e);
+    render(e, true);
+    if (!before || before.state !== e.state) {
+      if (e.domain !== 'sensor') log(`${e.name}: ${label(before || e)} → ${label(e)}`);
+    }
+  });
+  source.addEventListener('alert', (m) => {
+    const a = JSON.parse(m.data);
+    log(a.text, 'alert');
+    const banner = document.getElementById('banner');
+    banner.textContent = a.text;
+    banner.style.display = 'block';
+    clearTimeout(banner.timer);
+    banner.timer = setTimeout(() => banner.style.display = 'none', 15000);
+    refreshCamera();
+  });
+  refreshCamera();
+  camTimer = setInterval(refreshCamera, 10000);
+}
+function refreshCamera() { document.getElementById('cam').src = '/camera?' + Date.now(); }
+function disconnect() { source?.close(); source = null; clearInterval(camTimer); live(false, 'paused'); }
+// Nothing runs while the tab is hidden.
+document.addEventListener('visibilitychange', () => document.hidden ? disconnect() : connect());
+connect();
+</script>
+</body>
+</html>

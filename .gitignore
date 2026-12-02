@@ -1,0 +1,12 @@
+/ha-config/*
+!/ha-config/www/
+!/ha-config/configuration.yaml
+.env
+/stewart/.env
+/stewart/vendor/
+/stewart/var/
+/stewart/.phpunit.cache/
+/stewart/.phpstan-cache/
+/.ha-config-old/
+/ha-config/www/*
+!/ha-config/www/front-door.jpg

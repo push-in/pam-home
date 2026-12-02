@@ -1,0 +1,8 @@
+PAM Home
+Copyright 2026 Push-in
+
+Built on, and not affiliated with:
+- Home Assistant, https://www.home-assistant.io (Apache-2.0), run as a separate container.
+- Stewart, https://github.com/stewart-php/stewart (MIT), Home Assistant automations in PHP.
+- amphp, https://amphp.org (MIT); Anthropic PHP SDK (MIT); Zigbee2MQTT (GPL-3.0) and Mosquitto (EPL-2.0),
+  run as separate containers only; openai-whisper-asr-webservice (MIT), run as a separate container.

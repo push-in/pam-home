@@ -1,0 +1,23 @@
+# Home Assistant for the PAM Home showcase: demo devices only, no real hardware.
+homeassistant:
+  name: PAM Home (demo)
+  latitude: -23.55
+  longitude: -46.63
+  elevation: 760
+  unit_system: metric
+  time_zone: America/Sao_Paulo
+  country: BR
+  currency: BRL
+
+default_config:
+
+# Fake lights, switches, sensors, locks, climate… to play with.
+demo:
+
+# The demo's camera: a drawn front door still served from www/ (Home Assistant's own demo cameras use
+# third-party cartoon frames, so the showcase does not use them).
+template:
+  - image:
+      - name: Front door camera
+        unique_id: pam_home_front_door_camera
+        url: "http://127.0.0.1:8123/local/front-door.jpg"

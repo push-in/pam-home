@@ -1,0 +1,100 @@
+# PAM Home: `docker compose up -d`, then open http://127.0.0.1:8099 (dashboard) and http://127.0.0.1:8123 (Home Assistant).
+#   --profile voice    Whisper on an NVIDIA GPU, for Telegram voice notes (set WHISPER_URL=http://whisper:9000 in .env)
+#   --profile mqtt     Mosquitto only, to try the Zigbee automations with simulated messages
+#   --profile zigbee   Mosquitto + Zigbee2MQTT with a real USB adapter (ZIGBEE_ADAPTER=/dev/ttyUSB0)
+name: pam-home
+
+services:
+  # Puts the Stewart integration in Home Assistant's config before it starts.
+  ha-init:
+    image: alpine:3.22
+    command:
+      - sh
+      - -ec
+      - |
+        test -f /config/custom_components/stewart/manifest.json && exit 0
+        mkdir -p /config/custom_components/stewart
+        wget -qO /tmp/stewart.zip https://github.com/stewart-php/hass-stewart/releases/download/${STEWART_INTEGRATION_VERSION:-v2.1.0}/stewart.zip
+        unzip -oq /tmp/stewart.zip -d /config/custom_components/stewart
+    volumes:
+      - ./ha-config:/config
+
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    depends_on:
+      ha-init: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:8123:8123"]
+    volumes: ["./ha-config:/config"]
+    environment: { TZ: "${TZ:-America/Sao_Paulo}" }
+    cpus: 2
+    mem_limit: 1536m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://127.0.0.1:8123/manifest.json"]
+      interval: 5s
+      retries: 60
+
+  # First start only: owner account, token for Stewart, Stewart integration.
+  setup:
+    image: pam-home-stewart:local
+    pull_policy: never
+    command: ["pam", "bin/setup.php"]
+    depends_on:
+      homeassistant: { condition: service_healthy }
+    environment: { HA_URL: "http://homeassistant:8123", DATA_DIR: /data }
+    volumes: ["pam-home-data:/data"]
+
+  stewart:
+    build: ./stewart
+    image: pam-home-stewart:local
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    env_file: [{ path: .env, required: false }]
+    environment:
+      STEWART_HOME_ASSISTANT__URL: ws://homeassistant:8123/api/websocket
+      STEWART_HOME_ASSISTANT__TOKEN_FILE: /data/ha-token
+      STEWART_CONTROL__TOKEN_FILE: /data/control-token
+      STEWART_APPS__DASHBOARD__OPTIONS__LISTEN: 0.0.0.0:8099
+      TZ: "${TZ:-America/Sao_Paulo}"
+    ports: ["127.0.0.1:8099:8099"]
+    volumes: ["pam-home-data:/data:ro"]
+    cpus: 1
+    mem_limit: 512m
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+  whisper:
+    profiles: [voice]
+    image: onerahmet/openai-whisper-asr-webservice:latest-gpu
+    environment: { ASR_ENGINE: faster_whisper, ASR_MODEL: small }
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+    volumes: ["whisper-models:/root/.cache"]
+    restart: unless-stopped
+
+  mosquitto:
+    profiles: [mqtt, zigbee]
+    image: eclipse-mosquitto:2
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    restart: unless-stopped
+
+  zigbee2mqtt:
+    profiles: [zigbee]
+    image: koenkk/zigbee2mqtt:2
+    depends_on: [mosquitto]
+    devices: ["${ZIGBEE_ADAPTER:-/dev/ttyUSB0}:/dev/zigbee"]
+    environment:
+      ZIGBEE2MQTT_CONFIG_MQTT_SERVER: mqtt://mosquitto:1883
+      ZIGBEE2MQTT_CONFIG_SERIAL_PORT: /dev/zigbee
+      ZIGBEE2MQTT_CONFIG_FRONTEND_ENABLED: "true"
+      ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED: "true"
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["zigbee2mqtt-data:/app/data"]
+    restart: unless-stopped
+
+volumes:
+  pam-home-data:
+  whisper-models:
+  zigbee2mqtt-data:

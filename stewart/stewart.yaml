@@ -1,0 +1,25 @@
+# PAM Home automations. Secrets (Home Assistant, Telegram and Anthropic keys) live in .env.
+apps:
+  night-guard: {}
+  leak-guard: {}
+  power-watch:
+    options:
+      watts: 3000
+      for: 2m
+  good-night:
+    options:
+      at: '23:30'
+  vacation-mode: {}
+  telegram-bot: {}
+  dashboard:
+    options:
+      listen: 127.0.0.1:8099
+  # Real Zigbee devices through Zigbee2MQTT; need STEWART_MQTT__URL (compose profile "zigbee").
+  zigbee-remote:
+    enabled: false
+    options:
+      topic: zigbee2mqtt/living_room_button
+  washer-done:
+    enabled: false
+    options:
+      topic: zigbee2mqtt/washing_machine_plug

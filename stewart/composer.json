@@ -1,0 +1,48 @@
+{
+    "name": "pushinbr/pam-home",
+    "description": "PAM Home: a smart home in PHP on PAM (Stewart automations, Telegram, Claude, live dashboard). Experimental showcase.",
+    "type": "project",
+    "license": "Apache-2.0",
+    "require": {
+        "php": ">=8.5.12",
+        "amphp/http-client": "^5.3",
+        "amphp/http-client-psr7": "^1.1",
+        "anthropic-ai/sdk": "^1.16",
+        "nyholm/psr7": "^1.8",
+        "psr/log": "^3.0",
+        "pushinbr/pam-telegram": "^0.1",
+        "stewart-php/codegen": "^2.1",
+        "stewart-php/contracts": "^2.1",
+        "stewart-php/mqtt": "^2.1",
+        "stewart-php/runtime": "^2.1",
+        "stewart-php/store-redis": "^2.1",
+        "symfony/dependency-injection": "^7.4 || ^8.0"
+    },
+    "require-dev": {
+        "phpstan/extension-installer": "^1.4",
+        "phpstan/phpstan": "^2.3",
+        "phpunit/phpunit": "^13.3",
+        "stewart-php/phpstan": "^2.1",
+        "stewart-php/testing": "^2.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Automations\\": "apps/",
+            "Automations\\Generated\\": "generated/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Automations\\Tests\\": "tests/"
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "config": {
+        "allow-plugins": {
+            "phpstan/extension-installer": true
+        },
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}
