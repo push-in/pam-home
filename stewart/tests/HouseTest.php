@@ -88,6 +88,58 @@ final class HouseTest extends TestCase
         self::assertStringContainsString('light.kitchen_lights | light.kitchen_lights | off', $tools->listDevices('light'));
     }
 
+    public function testGatesRelaysAndPortugueseNamesAskToo(): void
+    {
+        $harness = $this->harness('2026-12-02 15:00');
+        $harness->ha->seedState('cover.portao', 'closed', ['friendly_name' => 'Portão']);
+        $harness->ha->seedState('cover.porta_social', 'closed');
+        $harness->ha->seedState('cover.side_entrance', 'closed', ['friendly_name' => 'Side entrance', 'device_class' => 'gate']);
+        $harness->ha->seedState('cover.hall_window', 'closed', ['device_class' => 'window']);
+        $harness->ha->seedState('switch.portao', 'off', ['friendly_name' => 'Portão']);
+        $harness->ha->seedState('switch.relay_1', 'off', ['friendly_name' => 'Relay 1']);
+        $harness->ha->seedState('switch.decorative_lights', 'off');
+        $harness->ha->seedState('lock.front_door', 'locked', ['friendly_name' => 'Front Door']);
+        $tools = new HomeTools($harness->ha, ['switch.relay_1']);
+        $control = static fn (string $id, string $action): array => $tools->execute('control_device', ['entity_id' => $id, 'action' => $action, 'value' => null]);
+
+        self::assertSame(['✅ Open Portão' => 'open!:cover.portao'], $control('cover.portao', 'open_cover')['confirm']);
+        self::assertSame(['✅ Open cover.porta_social' => 'open!:cover.porta_social'], $control('cover.porta_social', 'open_cover')['confirm']);
+        self::assertSame(['✅ Open Side entrance' => 'open!:cover.side_entrance'], $control('cover.side_entrance', 'open_cover')['confirm']);
+        self::assertSame(['✅ Turn on Portão' => 'on!:switch.portao'], $control('switch.portao', 'turn_on')['confirm']);
+        self::assertSame(['✅ Switch Portão' => 'toggle!:switch.portao'], $control('switch.portao', 'toggle')['confirm']);
+        self::assertSame(['✅ Turn on Relay 1' => 'on!:switch.relay_1'], $control('switch.relay_1', 'turn_on')['confirm']);
+        self::assertSame([], self::actions($harness));
+
+        // Closing, switching off and things that let nobody in run directly.
+        self::assertSame([], $control('cover.hall_window', 'open_cover')['confirm']);
+        self::assertSame([], $control('switch.decorative_lights', 'turn_on')['confirm']);
+        self::assertSame([], $control('switch.relay_1', 'turn_off')['confirm']);
+        self::assertSame([], $control('cover.portao', 'close_cover')['confirm']);
+        self::assertSame(['cover.open_cover', 'switch.turn_on', 'switch.turn_off', 'cover.close_cover'], self::actions($harness));
+
+        // A panel tap gets the confirmation button too; the confirmed tap runs.
+        self::assertSame(['✅ Switch Portão' => 'toggle!:switch.portao'], $tools->runButton('toggle', 'switch.portao')['confirm']);
+        self::assertSame(['✅ Unlock Front Door' => 'unlock!:lock.front_door'], $tools->runButton('unlock', 'lock.front_door')['confirm']);
+        self::assertSame('Done: toggle on Portão.', $tools->runButton('toggle!', 'switch.portao')['text']);
+        self::assertSame('Done: turn_on on Relay 1.', $tools->runButton('on!', 'switch.relay_1')['text']);
+        self::assertSame(['switch.toggle', 'switch.turn_on'], \array_slice(self::actions($harness), -2));
+    }
+
+    public function testConfirmEntitiesComeFromTheEnvironment(): void
+    {
+        $harness = $this->harness('2026-12-02 15:00');
+        $harness->ha->seedState('switch.relay_2', 'off');
+        $_ENV['CONFIRM_ENTITIES'] = ' Switch.Relay_2 , ,cover.unused ';
+        try {
+            $tools = new HomeTools($harness->ha);
+        } finally {
+            unset($_ENV['CONFIRM_ENTITIES']);
+        }
+
+        self::assertSame(['✅ Turn on switch.relay_2' => 'on!:switch.relay_2'], $tools->control('switch.relay_2', 'turn_on')['confirm']);
+        self::assertSame([], (new HomeTools($harness->ha))->control('switch.relay_2', 'turn_on')['confirm']);
+    }
+
     public function testZigbeeButtonPresses(): void
     {
         $harness = $this->harness('2026-12-02 20:00');
@@ -138,5 +190,43 @@ final class HouseTest extends TestCase
         self::assertSame(['light.kitchen_lights', 'sensor.outside_temperature'], $ids);
         self::assertSame(100, $dashboard->snapshot()[0]['brightness']);
         $harness->stopApp();
+    }
+
+    public function testDashboardAnswersOnlyItsOwnHostNames(): void
+    {
+        $harness = $this->harness('2026-12-02 10:00');
+        $harness->ha->seedState('lock.front_door', 'locked');
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertNotFalse($probe);
+        $port = (int) substr((string) stream_socket_get_name($probe, false), \strlen('127.0.0.1:'));
+        fclose($probe);
+        $harness->startApp(Dashboard::class, ['listen' => "127.0.0.1:{$port}", 'allowedHosts' => ["pam-home.lan:{$port}", ' Home.Example.com ']]);
+
+        $status = static function (string $host, string $path = '/api/states') use ($port): string {
+            $socket = \Amp\Socket\connect("tcp://127.0.0.1:{$port}");
+            $socket->write("GET {$path} HTTP/1.1\r\nHost: {$host}\r\nConnection: close\r\n\r\n");
+            $response = \Amp\ByteStream\buffer($socket);
+
+            return substr($response, 9, 3) . (str_contains($response, 'lock.front_door') ? ' house' : '');
+        };
+
+        try {
+            // A page that rebinds its own name to 127.0.0.1 reads nothing, on any path.
+            self::assertSame('421', $status("attacker.example:{$port}"));
+            self::assertSame('421', $status("attacker.example:{$port}", '/camera'));
+            self::assertSame('421', $status("attacker.example:{$port}", '/events'));
+            self::assertSame('421', $status('pam-home.lan:' . ($port === 65535 ? 65534 : $port + 1))); // the LAN name on another port
+            self::assertSame('421', $status('localhost.attacker.example'));
+            self::assertSame('421', $status('attacker.example'));
+
+            self::assertSame('200 house', $status("127.0.0.1:{$port}"));
+            self::assertSame('200 house', $status("LOCALHOST:{$port}"));
+            self::assertSame('200 house', $status('[::1]:9099')); // a remapped Docker port
+            self::assertSame('200 house', $status("pam-home.lan:{$port}"));
+            self::assertSame('200 house', $status('home.example.com'));
+            self::assertSame('404', $status("127.0.0.1:{$port}", '/nothing'));
+        } finally {
+            $harness->stopApp();
+        }
     }
 }

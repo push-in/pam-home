@@ -98,12 +98,19 @@ final class TelegramBot implements App, Disposable
             $ctx->answer('OK');
             $ctx->editMarkup(null);
         });
-        $bot->callbackQuery('/^(toggle|on|off|lock|unlock!?|open!?|close):([a-z_]+\.[a-z0-9_]+)$/', function (Context $ctx): void {
+        $bot->callbackQuery('/^(toggle!?|on!?|off|lock|unlock!?|open!?|close):([a-z_]+\.[a-z0-9_]+)$/', function (Context $ctx): void {
             if (!is_array($ctx->match)) {
                 return;
             }
             $result = $this->tools->runButton($ctx->match[1], $ctx->match[2]);
-            $ctx->answer(mb_substr($result, 0, 190));
+            if ($result['confirm'] !== []) {
+                // A panel tap on a lock or a gate: ask once more, with the same button the assistant shows.
+                $ctx->answer('Confirm below');
+                $ctx->reply($result['text'], ['reply_markup' => $this->confirmKeyboard($result['confirm'])]);
+
+                return;
+            }
+            $ctx->answer(mb_substr($result['text'], 0, 190));
             $message = $ctx->callbackQuery()['message'] ?? [];
             $isPanel = is_array($message) && str_starts_with((string) ($message['text'] ?? ''), '🏠');
             \Amp\delay(0.6); // let Home Assistant report the new state
@@ -176,15 +183,19 @@ final class TelegramBot implements App, Disposable
         }
         $ctx->api->call('sendChatAction', ['chat_id' => $ctx->chatId(), 'action' => 'typing']);
         $reply = $this->agent->ask($text);
-        $extra = [];
-        if ($reply['confirm'] !== []) {
-            $keyboard = InlineKeyboard::make();
-            foreach ($reply['confirm'] as $label => $action) {
-                $keyboard->text($label, $action)->row();
-            }
-            $extra['reply_markup'] = $keyboard->text('✖️ Cancel', 'dismiss');
-        }
+        $extra = $reply['confirm'] === [] ? [] : ['reply_markup' => $this->confirmKeyboard($reply['confirm'])];
         $ctx->reply($prefix . $reply['text'], $extra);
+    }
+
+    /** @param array<string, string> $confirm label => callback data */
+    private function confirmKeyboard(array $confirm): InlineKeyboard
+    {
+        $keyboard = InlineKeyboard::make();
+        foreach ($confirm as $label => $action) {
+            $keyboard->text($label, $action)->row();
+        }
+
+        return $keyboard->text('✖️ Cancel', 'dismiss');
     }
 
     private function sendCamera(Context $ctx): void

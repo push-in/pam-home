@@ -27,6 +27,10 @@ use Stewart\Contracts\Time\Duration;
 /**
  * A live web dashboard served from the Stewart worker itself (amphp/http-server on PAM): every device, the alerts and
  * the camera, pushed to the browser with Server-Sent Events as Home Assistant reports changes. Read-only.
+ *
+ * It answers only requests addressed to a loopback name (127.0.0.1, localhost, [::1]) or to one of $allowedHosts.
+ * Anything else gets 421: a web page that rebinds its own name to 127.0.0.1 (DNS rebinding) would otherwise read the
+ * camera and the house's state as same-origin.
  */
 #[Automation(id: 'dashboard')]
 final class Dashboard implements App, Disposable
@@ -34,6 +38,8 @@ final class Dashboard implements App, Disposable
     private const array DOMAINS = ['light', 'switch', 'lock', 'cover', 'valve', 'climate', 'alarm_control_panel', 'binary_sensor', 'sensor', 'fan'];
 
     private const int MAX_CLIENTS = 16;
+
+    private const array LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
 
     private ?SocketHttpServer $server = null;
 
@@ -45,6 +51,13 @@ final class Dashboard implements App, Disposable
 
     private int $nextClient = 0;
 
+    /** @var array<string, true> lowercase "host" (any port) or "host:port" */
+    private readonly array $hosts;
+
+    /**
+     * @param list<string> $allowedHosts other names the dashboard is opened by, such as a reverse proxy's
+     *                                   ("home.example.com") or a LAN name with its port ("pam-home.lan:8099")
+     */
     public function __construct(
         private readonly HaContext $ha,
         private readonly Scheduler $scheduler,
@@ -52,7 +65,17 @@ final class Dashboard implements App, Disposable
         private readonly Camera $camera,
         private readonly string $listen = '127.0.0.1:8099',
         private readonly string $cameraEntity = 'image.front_door_camera',
-    ) {}
+        array $allowedHosts = [],
+    ) {
+        $hosts = [];
+        foreach ([...self::LOOPBACK_HOSTS, ...$allowedHosts] as $host) {
+            $host = strtolower(trim($host));
+            if ($host !== '') {
+                $hosts[$host] = true;
+            }
+        }
+        $this->hosts = $hosts;
+    }
 
     public function initialize(): void
     {
@@ -85,6 +108,10 @@ final class Dashboard implements App, Disposable
 
     private function handle(Request $request): Response
     {
+        if (!$this->allowsHost($request->getUri()->getHost(), $request->getUri()->getPort())) {
+            return new Response(421, ['content-type' => 'text/plain'], 'Misdirected request: open the dashboard at http://127.0.0.1 or add this host to allowedHosts');
+        }
+
         return match ($request->getUri()->getPath()) {
             '/' => new Response(200, ['content-type' => 'text/html; charset=utf-8', 'cache-control' => 'no-cache'], (string) file_get_contents(\dirname(__DIR__) . '/resources/dashboard.html')),
             '/api/states' => $this->json($this->snapshot()),
@@ -92,6 +119,14 @@ final class Dashboard implements App, Disposable
             '/camera' => $this->cameraStill(),
             default => new Response(404, ['content-type' => 'text/plain'], 'Not found'),
         };
+    }
+
+    /** The HTTP server takes the host and port from the Host header (or :authority) and refuses requests without one. */
+    private function allowsHost(string $host, ?int $port): bool
+    {
+        $host = strtolower($host);
+
+        return isset($this->hosts[$host]) || ($port !== null && isset($this->hosts["{$host}:{$port}"]));
     }
 
     private function events(): Response
