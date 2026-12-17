@@ -179,8 +179,18 @@ button. No key is needed.
 ## Safety
 
 - The bot answers only `TELEGRAM_CHAT_ID`.
-- Unlocking and opening doors, the garage and the gate always need a tap from the owner.
-- The dashboard is read-only and listens only on `127.0.0.1`. Ports are bound to localhost in `compose.yaml`.
+- Unlocking and opening doors, the garage and the gate always need a tap from the owner, whether Claude asks or you tap
+  the `/home` panel. That covers every lock, covers Home Assistant classes as `door`, `garage` or `gate`, and covers
+  and switches whose `entity_id` names a door, garage or gate (`garage`, `gate`, `door`, `portao`, `porta`). A gate on
+  a relay with another name goes in `CONFIRM_ENTITIES` in `.env`, for example `CONFIRM_ENTITIES=switch.shelly_relay_1`.
+- The dashboard is read-only and listens only on `127.0.0.1`. Ports are bound to localhost in `compose.yaml`. It
+  answers only requests for `127.0.0.1`, `localhost` or `[::1]` and sends 421 to any other `Host`, so a web page that
+  points its own name at your machine (DNS rebinding) cannot read the camera or the house. To open it by another name,
+  such as a reverse proxy or a LAN name, list it in the `dashboard` options in `stewart/stewart.yaml`
+  (`allowedHosts: [home.example.com, pam-home.lan:8099]`).
+- The Home Assistant integration that `ha-init` downloads is checked against a pinned SHA-256 before it is unpacked. To
+  use another `STEWART_INTEGRATION_VERSION`, also set `STEWART_INTEGRATION_SHA256` to the `sha256sum` of its
+  `stewart.zip`.
 - Tokens live in `.env` and in the `pam-home-data` volume (mode `0600`), never in Git.
 
 ## Evaluated packages

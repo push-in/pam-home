@@ -5,7 +5,9 @@
 name: pam-home
 
 services:
-  # Puts the Stewart integration in Home Assistant's config before it starts.
+  # Puts the Stewart integration in Home Assistant's config before it starts. The zip is Python that runs inside Home
+  # Assistant, so it is checked against a pinned SHA-256 first. Another STEWART_INTEGRATION_VERSION needs its own
+  # STEWART_INTEGRATION_SHA256 (sha256sum of that release's stewart.zip).
   ha-init:
     image: alpine:3.22
     command:
@@ -13,8 +15,12 @@ services:
       - -ec
       - |
         test -f /config/custom_components/stewart/manifest.json && exit 0
-        mkdir -p /config/custom_components/stewart
         wget -qO /tmp/stewart.zip https://github.com/stewart-php/hass-stewart/releases/download/${STEWART_INTEGRATION_VERSION:-v2.1.0}/stewart.zip
+        echo "${STEWART_INTEGRATION_SHA256:-34954e6ecb8ff370f7350dca80f9ed1419319a2800fb44b64f382375eb2894ed}  /tmp/stewart.zip" | sha256sum -c - || {
+          echo "stewart.zip ${STEWART_INTEGRATION_VERSION:-v2.1.0} does not match STEWART_INTEGRATION_SHA256; not installing it" >&2
+          exit 1
+        }
+        mkdir -p /config/custom_components/stewart
         unzip -oq /tmp/stewart.zip -d /config/custom_components/stewart
     volumes:
       - ./ha-config:/config

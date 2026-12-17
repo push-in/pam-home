@@ -11,6 +11,10 @@ use Stewart\Contracts\HaContext;
 /**
  * What the assistant (and the bot's buttons) may do in the house. Anything that lets someone in - unlocking a door,
  * opening the garage or the gate - is never done directly: it comes back as a button the owner taps to confirm.
+ *
+ * "Lets someone in" is: unlock on any lock; open on a cover Home Assistant classes as a door, garage or gate; open, or
+ * switching on, a cover or a switch (a gate relay) whose entity_id names a door, garage or gate, in English or in
+ * Portuguese; and any opening action on the entities listed in CONFIRM_ENTITIES (comma-separated, in .env).
  */
 final readonly class HomeTools
 {
@@ -25,8 +29,24 @@ final readonly class HomeTools
         'climate' => ['turn_on', 'turn_off', 'set_temperature'],
     ];
 
-    public function __construct(private HaContext $ha)
+    private const array OPENING_ACTIONS = ['unlock', 'open_cover', 'open_valve', 'turn_on', 'toggle'];
+
+    private const array ENTRY_COVER_CLASSES = ['door', 'garage', 'gate'];
+
+    // entity_ids are ASCII: Home Assistant turns "Portão" into "portao" and "Porta social" into "porta_social"
+    // ("garagem" contains "garage").
+    private const string ENTRY_NAME = '/garage|gate|door|portao|portoes|porta/';
+
+    /** @var list<string> */
+    private array $confirmEntities;
+
+    /** @param list<string>|null $confirmEntities null reads CONFIRM_ENTITIES */
+    public function __construct(private HaContext $ha, ?array $confirmEntities = null)
     {
+        $this->confirmEntities = array_values(array_filter(
+            array_map(static fn (string $id): string => strtolower(trim($id)), $confirmEntities ?? explode(',', Env::get('CONFIRM_ENTITIES'))),
+            static fn (string $id): bool => $id !== '',
+        ));
     }
 
     /** @return list<BetaTool> Claude tool definitions */
@@ -130,12 +150,17 @@ final readonly class HomeTools
         }
         $name = is_string($state->attributes['friendly_name'] ?? null) ? $state->attributes['friendly_name'] : $entityId;
 
-        if (!$confirmed && $this->needsConfirmation($entityId, $action)) {
-            $verb = $action === 'unlock' ? 'unlock' : 'open';
+        if (!$confirmed && $this->needsConfirmation($entityId, $domain, $action, $state->attributes['device_class'] ?? null)) {
+            [$label, $verb] = match ($action) {
+                'unlock' => ['Unlock', 'unlock'],
+                'turn_on' => ['Turn on', 'on'],
+                'toggle' => ['Switch', 'toggle'],
+                default => ['Open', 'open'],
+            };
 
             return [
                 'text' => "Not done: {$action} on {$name} needs the owner's confirmation. A confirmation button was shown to the owner.",
-                'confirm' => ['✅ ' . ucfirst($verb) . " {$name}" => "{$verb}!:{$entityId}"],
+                'confirm' => ["✅ {$label} {$name}" => "{$verb}!:{$entityId}"],
             ];
         }
 
@@ -152,8 +177,13 @@ final readonly class HomeTools
         return ['text' => "Done: {$action} on {$name}.", 'confirm' => []];
     }
 
-    /** A button verb from Telegram (toggle, on, off, lock, unlock, open, close; "!" = already confirmed). */
-    public function runButton(string $verb, string $entityId): string
+    /**
+     * A button verb from Telegram (toggle, on, off, lock, unlock, open, close; "!" = already confirmed). An action that
+     * needs the owner's confirmation comes back with the confirmation button, like the assistant's.
+     *
+     * @return array{text: string, confirm: array<string, string>}
+     */
+    public function runButton(string $verb, string $entityId): array
     {
         $confirmed = str_ends_with($verb, '!');
         $verb = rtrim($verb, '!');
@@ -166,12 +196,20 @@ final readonly class HomeTools
             default => $verb,
         };
 
-        return $this->control($entityId, $action, null, $confirmed)['text'];
+        return $this->control($entityId, $action, null, $confirmed);
     }
 
-    private function needsConfirmation(string $entityId, string $action): bool
+    private function needsConfirmation(string $entityId, string $domain, string $action, mixed $deviceClass): bool
     {
-        return $action === 'unlock'
-            || ($action === 'open_cover' && preg_match('/garage|gate|door/', $entityId) === 1);
+        if ($action === 'unlock' || (\in_array($action, self::OPENING_ACTIONS, true) && \in_array($entityId, $this->confirmEntities, true))) {
+            return true;
+        }
+
+        return match ($domain) {
+            'cover' => $action === 'open_cover'
+                && (\in_array($deviceClass, self::ENTRY_COVER_CLASSES, true) || preg_match(self::ENTRY_NAME, $entityId) === 1),
+            'switch' => \in_array($action, ['turn_on', 'toggle'], true) && preg_match(self::ENTRY_NAME, $entityId) === 1,
+            default => false,
+        };
     }
 }

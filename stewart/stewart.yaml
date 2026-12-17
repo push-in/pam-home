@@ -14,6 +14,8 @@ apps:
   dashboard:
     options:
       listen: 127.0.0.1:8099
+      # Other names the dashboard is opened by (any port, or host:port); 127.0.0.1, localhost and [::1] always work.
+      # allowedHosts: [home.example.com, pam-home.lan:8099]
   # Real Zigbee devices through Zigbee2MQTT; need STEWART_MQTT__URL (compose profile "zigbee").
   zigbee-remote:
     enabled: false
